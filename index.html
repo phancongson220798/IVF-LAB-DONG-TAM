@@ -7580,12 +7580,11 @@ html[data-theme="light"] body.dk{--bg:#f5f6fa;--surface:#fff;--surface-2:#f8f9fc
    Form nhập liệu không còn là một cột riêng: mỗi trang chỉ còn Lịch sử & Thống kê,
    mọi thao tác ghi dữ liệu nằm trong pop-up mở bằng nút bấm. */
 .fm-ph{display:none!important}
-.mtabs{display:none!important}
-body #monApp[data-mtab] .mgrid>.panel:not(.form-panel),
-body #calApp[data-mtab] .mgrid>.panel:not(.form-panel),
-body #gasApp[data-mtab] .mgrid>.panel:not(.form-panel),
-body #ordApp[data-mtab] .mgrid>.panel:not(.form-panel){display:block!important}
-body #monApp .mgrid,body #calApp .mgrid,body #gasApp .mgrid,body #ordApp .mgrid,
+body.dk .mtabs{display:none!important}
+body.dk #monApp[data-mtab] .mgrid>.panel:not(.form-panel),
+body.dk #calApp[data-mtab] .mgrid>.panel:not(.form-panel),
+body.dk #gasApp[data-mtab] .mgrid>.panel:not(.form-panel),
+body.dk #ordApp[data-mtab] .mgrid>.panel:not(.form-panel){display:block!important}
 body.dk #monApp .mgrid,body.dk #calApp .mgrid,body.dk #gasApp .mgrid,body.dk #ordApp .mgrid{grid-template-columns:minmax(0,1fr)!important}
 
 /* thanh nút mở pop-up */
@@ -7632,7 +7631,7 @@ body.fm-lock{overflow:hidden}
 [data-theme="dark"] #fmToast,:root:not([data-theme="light"]) #fmToast{color:#0b1a12}
 
 /* ===== Thay lọc: trang chỉ còn lịch sử & thống kê ===== */
-#viewToggle,body.dk #dkView,body.dk #dkAdd,body.dk #dkExp,body.dk #dkTabs{display:none!important}
+body.dk #viewToggle,body.dk #dkView,body.dk #dkAdd,body.dk #dkExp,body.dk #dkTabs{display:none!important}
 body.dk #maintApp #secSwitch{display:flex!important;margin:0 0 12px}
 body.dk #dkTb .dk-tbr:first-child{justify-content:flex-end}
 .fm-open-f{margin-left:auto}
@@ -7668,6 +7667,33 @@ body.dk #dkTb .dk-tbr:first-child{justify-content:flex-end}
   .fm-fa{grid-column:2/-1;justify-content:flex-start}
   .fm-ftb,.fm-ffoot,.fm-head{padding-left:14px;padding-right:14px}
 }
+
+/* ===== v2: kho lọc thẳng hàng + đầu trang gọn ===== */
+#stockBar .stk-list{display:grid!important;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px 10px;align-items:stretch}
+#stockBar .stk{display:grid!important;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:4px 10px;margin:0!important;width:auto!important;min-height:38px;box-sizing:border-box}
+#stockBar .stk-n{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#stockBar .stk-q{white-space:nowrap;text-align:right}
+#stockBar .stk-t{justify-self:end;white-space:nowrap}
+#stockBar .stk-w,#stockBar .stk-u{grid-column:1/-1}
+#stockBar .stk-head{margin-bottom:8px}
+body.dk #maintApp .stock-bar{display:block!important;height:auto;min-height:0;align-self:start;padding:12px 16px!important}
+.fm-bar:empty{display:none}
+.fm-bar{margin:0 0 10px}
+body.dk .dk-ph{display:grid;grid-template-columns:minmax(0,1fr) auto auto;column-gap:12px;align-items:center;margin:0 0 12px}
+body.dk .dk-ph>h1,body.dk .dk-ph>p{grid-column:1}
+body.dk .dk-ph>.fm-seg,body.dk .dk-ph>.fm-open,body.dk .dk-ph>.fm-open-f{grid-row:1/span 2;align-self:center;margin:0}
+body.dk .dk-ph>.fm-seg{grid-column:2}
+body.dk .dk-ph>.fm-open,body.dk .dk-ph>.fm-open-f{grid-column:3}
+body.dk .dk-ph>.fm-seg:last-child{grid-column:3}
+body.dk #dkTb .dk-tbr:first-child{display:none!important}
+body.dk .dk-strip{padding:10px 20px;margin:0 0 12px}
+body.dk #monApp .mgrid,body.dk #calApp .mgrid,body.dk #gasApp .mgrid,body.dk #ordApp .mgrid{margin-top:0}
+
+/* ===== v3: điện thoại giữ nguyên form nhập trực tiếp; pop-up chỉ ở bản máy tính ===== */
+body:not(.dk) .fm-bar,body:not(.dk) .fm-open-f,body:not(.dk) .fm-ctx,body:not(.dk) .fm-x{display:none!important}
+body.dk .dk-ph>p,body.dk .fm-head p,body.dk .fm-modal .ord-sync{display:none!important}
+body.dk #monApp .mon-status,body.dk #calApp .mon-status,body.dk #gasApp .mon-status,body.dk #ordApp .mon-status,
+body.dk #gasApp>.mon-bar,body.dk #ordApp>.mon-bar{display:none!important}
 </style>
 <script id="fm-script">
 (function(){
@@ -7713,11 +7739,11 @@ body.dk #dkTb .dk-tbr:first-child{justify-content:flex-end}
 
     /* giữ chỗ để thứ tự phần tử trong .mgrid không đổi (các script khác dựa vào children[1]) */
     var ph=document.createElement("div"); ph.className="fm-ph"; ph.hidden=true;
-    panel.parentNode.replaceChild(ph,panel);
 
     var ov=document.createElement("div"); ov.className="fm-ov no-print"; ov.id="fmOv-"+appId;
     var md=document.createElement("div"); md.className="fm-modal"; md.setAttribute("role","dialog"); md.setAttribute("aria-modal","true");
-    md.appendChild(panel); ov.appendChild(md); root.appendChild(ov);
+    ov.appendChild(md); root.appendChild(ov);
+    ov._panel=panel; ov._ph=ph; ov._md=md;
     OV[appId]=ov;
 
     var head=panel.querySelector(".panel-head"), h2=head&&head.querySelector("h2");
@@ -7776,6 +7802,12 @@ body.dk #dkTb .dk-tbr:first-child{justify-content:flex-end}
     });
   }
 
+  /* bản máy tính: form nằm trong pop-up; điện thoại: trả form về vị trí cũ (nhập trực tiếp) */
+  function place(id,on){
+    var ov=OV[id]; if(!ov) return; var p=ov._panel, ph=ov._ph;
+    if(on){ if(p.parentNode!==ov._md){ if(p.parentNode) p.parentNode.replaceChild(ph,p); ov._md.appendChild(p); } }
+    else if(p.parentNode===ov._md){ if(ph.parentNode) ph.parentNode.replaceChild(p,ph); if(ov.classList.contains("open")) closeOv(ov); }
+  }
   function openForm(appId){
     var ov=OV[appId]; if(!ov) return;
     if(ov._sync) ov._sync();
@@ -7982,15 +8014,26 @@ body.dk #dkTb .dk-tbr:first-child{justify-content:flex-end}
   /* =====================================================================
      khởi tạo + vòng kiểm tra nhẹ (các phần dk / script nạp muộn dựng sau)
      ===================================================================== */
+
+  /* đưa nút mở pop-up lên hàng tiêu đề trang (bản máy tính) để bỏ dòng trống */
+  function dockBtns(){
+    ["monApp","calApp","gasApp","ordApp","maintApp"].forEach(function(id){
+      var root=$(id), ph=root&&root.querySelector(":scope > .dk-ph"); if(!ph) return;
+      var items=id==="maintApp"?[$("fmFltOpen2")]:[root.querySelector(".fm-bar #fmOrdSeg"),root.querySelector(".fm-bar .fm-open")];
+      items.forEach(function(b){ if(b&&b.parentNode!==ph) ph.appendChild(b); });
+    });
+  }
   function init(){
-    Object.keys(CFG).forEach(buildForm);
+    Object.keys(CFG).forEach(function(id){ buildForm(id); place(id,body.classList.contains("dk")); });
     buildFilter(); fltButtons();
   }
   function tick(){
-    Object.keys(CFG).forEach(function(id){ if(!OV[id]) buildForm(id); else if(OV[id].classList.contains("open")&&OV[id]._sync) OV[id]._sync(); });
+    var dk=body.classList.contains("dk");
+    Object.keys(CFG).forEach(function(id){ if(!OV[id]) buildForm(id); place(id,dk); if(OV[id]&&OV[id].classList.contains("open")&&OV[id]._sync) OV[id]._sync(); });
+    if(!dk&&F.open) closeFilter();
     if(OV.ordApp) syncOrdSeg();
-    fltButtons();
-    if(body.getAttribute("data-view")==="filter"&&!fmBusy&&!F.open&&ready()&&curView()!=="history") clickEl('#viewToggle [data-view="history"]');
+    fltButtons(); dockBtns();
+    if(dk&&body.getAttribute("data-view")==="filter"&&!fmBusy&&!F.open&&ready()&&curView()!=="history") clickEl('#viewToggle [data-view="history"]');
   }
   init();
   setInterval(tick,500);
