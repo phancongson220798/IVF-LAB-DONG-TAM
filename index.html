@@ -1565,9 +1565,11 @@ window.LabChart=(function(){
             <div id="ord-xd2"><label for="ord-exp-to">đến ngày</label><input type="date" id="ord-exp-to"></div>
             <button class="mbtn alt" id="ord-export-btn" type="button"><i class="i i-download"></i>Xuất Excel</button>
             <button class="mbtn alt" id="ord-print-btn" type="button"><i class="i i-print"></i>In</button>
+            <button class="mbtn alt" id="ord-fixsup" type="button" title="Gán nhà cung cấp Vietnam Industrial Gas ISC cho các đơn đã nhập trước đó">Gán NCC cho đơn cũ</button>
           </div>
           <div id="ord-export-msg" role="status"></div>
           <p class="result-line" id="ord-result-line"></p>
+          <div class="ord-print" id="ord-print"></div>
           <div class="table-scroll ord-hist"><table>
             <thead><tr><th>Ngày đặt</th><th>Nhà cung cấp / Số đơn</th><th class="num">Nitơ lỏng</th><th class="num">Khí N2</th><th class="num">Khí CO2</th><th class="num">Khí trộn</th><th>Trạng thái</th><th>Người thực hiện / Ghi chú</th><th></th></tr></thead>
             <tbody id="ord-tbody"></tbody>
@@ -4688,30 +4690,68 @@ function compress(file){
     fr.readAsDataURL(file);
   });
 }
+var PDF_MAX=3*1024*1024, CHUNK=900000, fPdf={};
+var PDF_THUMB="data:image/svg+xml;utf8,"+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="280" height="200" viewBox="0 0 280 200"><rect width="280" height="200" fill="#fdecec"/><path d="M92 28h72l36 36v108H92z" fill="#fff" stroke="#d3263b" stroke-width="5" stroke-linejoin="round"/><path d="M164 28v36h36" fill="none" stroke="#d3263b" stroke-width="5" stroke-linejoin="round"/><rect x="104" y="104" width="84" height="34" rx="6" fill="#d3263b"/><text x="146" y="129" font-family="Arial,sans-serif" font-size="22" font-weight="700" text-anchor="middle" fill="#fff">PDF</text></svg>');
+function isPdf(f){ return f.type==="application/pdf"||/\.pdf$/i.test(f.name||""); }
+function partId(id,i){ return id+(i?"__full_"+i:"__full"); }
+function readPdf(file){
+  return new Promise(function(res,rej){
+    if(file.size>PDF_MAX) return rej(new Error('PDF "'+file.name+'" lớn hơn 3 MB'));
+    var fr=new FileReader(); fr.onerror=function(){rej(new Error("Không đọc được tệp"))};
+    fr.onload=function(){
+      var b64=String(fr.result).split(",")[1]||"";
+      if(!b64) return rej(new Error("Tệp PDF trống"));
+      var parts=[]; for(var i=0;i<b64.length;i+=CHUNK) parts.push(b64.slice(i,i+CHUNK));
+      res({parts:parts,thumb:PDF_THUMB});
+    };
+    fr.readAsDataURL(file);
+  });
+}
 function uploadFiles(kind){
   var inp=document.getElementById("ord-ff-"+kind), date=document.getElementById("ord-fd-"+kind).value||today(),
       no=document.getElementById("ord-fo-"+kind).value.trim(), list=[].slice.call(inp.files||[]), btn=document.getElementById("ord-fb-"+kind);
-  if(!list.length) return fmsg(kind,"err","Chọn ít nhất một ảnh.");
+  if(!list.length) return fmsg(kind,"err","Chọn ít nhất một tệp (ảnh hoặc PDF).");
   if(!db) return fmsg(kind,"err","Chưa kết nối Firebase, chưa thể lưu.");
-  var user=$("user").value.trim(), ok=0, bad=0, last=null; btn.disabled=true; fmsg(kind,"info","Đang nén và lưu "+list.length+" ảnh...");
+  var user=$("user").value.trim(), ok=0, bad=0, last=null; btn.disabled=true; fmsg(kind,"info","Đang xử lý và lưu "+list.length+" tệp...");
   list.reduce(function(p,f){
     return p.then(function(){
-      return compress(f).then(function(o){
-        var ref=db.collection(FCOL).doc(), b=db.batch(), now=Date.now();
-        b.set(ref,{kind:kind,month:date.slice(0,7),date:date,orderNo:no,name:f.name||"",user:user,createdAt:now,thumb:o.thumb});
-        b.set(db.collection(FCOL).doc(ref.id+"__full"),{full:true,data:o.full,createdAt:now});
+      var pdf=isPdf(f);
+      return (pdf?readPdf(f):compress(f)).then(function(o){
+        var ref=db.collection(FCOL).doc(), b=db.batch(), now=Date.now(),
+            main={kind:kind,month:date.slice(0,7),date:date,orderNo:no,name:f.name||"",user:user,createdAt:now,thumb:o.thumb};
+        if(pdf){
+          main.mime="application/pdf"; main.chunks=o.parts.length;
+          o.parts.forEach(function(x,i){ b.set(db.collection(FCOL).doc(partId(ref.id,i)),{full:true,data:x,part:i,createdAt:now}); });
+        } else {
+          b.set(db.collection(FCOL).doc(partId(ref.id,0)),{full:true,data:o.full,createdAt:now});
+        }
+        b.set(ref,main);
         return b.commit().then(function(){ ok++; });
       }).catch(function(e){ bad++; last=e; });
     });
   },Promise.resolve()).then(function(){
     btn.disabled=false; inp.value="";
-    if(bad) fmsg(kind,ok?"warn":"err","Đã lưu "+ok+"/"+list.length+" ảnh. Lỗi: "+(last&&last.message||"")+((last&&last.code==="permission-denied")?' — cần cho phép đọc/ghi collection "order_files" trong Rules của Firestore.':""));
-    else fmsg(kind,"ok","Đã lưu "+ok+" ảnh vào mục "+KINDS.filter(function(x){return x[0]===kind})[0][1]+", tháng "+fm(date)+".");
+    if(bad) fmsg(kind,ok?"warn":"err","Đã lưu "+ok+"/"+list.length+" tệp. Lỗi: "+(last&&last.message||"")+((last&&last.code==="permission-denied")?' — cần cho phép đọc/ghi collection "order_files" trong Rules của Firestore.':""));
+    else fmsg(kind,"ok","Đã lưu "+ok+" tệp vào mục "+KINDS.filter(function(x){return x[0]===kind})[0][1]+", tháng "+fm(date)+".");
   });
 }
 function viewFile(id){
-  var v=document.getElementById("ord-viewer"), im=v.querySelector("img"), cap=v.querySelector(".ordv-cap"), m=files.filter(function(f){return f.id===id})[0]; if(!m) return;
-  cap.textContent=KINDS.filter(function(x){return x[0]===m.kind})[0][1]+" · "+fd(m.date)+(m.orderNo?" · đơn "+m.orderNo:"")+(m.user?" · "+m.user:"");
+  var v=document.getElementById("ord-viewer"), im=v.querySelector("img"), fr=v.querySelector(".ordv-pdf"), dl=v.querySelector(".ordv-dl"), cap=v.querySelector(".ordv-cap"), m=files.filter(function(f){return f.id===id})[0]; if(!m) return;
+  var label=KINDS.filter(function(x){return x[0]===m.kind})[0][1]+" · "+fd(m.date)+(m.orderNo?" · đơn "+m.orderNo:"")+(m.user?" · "+m.user:"");
+  fr.hidden=true; fr.removeAttribute("src"); dl.hidden=true;
+  if(m.mime==="application/pdf"){
+    im.hidden=true; im.removeAttribute("src"); cap.textContent=label+" · đang tải PDF…"; v.hidden=false;
+    var showPdf=function(u){ cap.textContent=label; fr.hidden=false; fr.src=u; dl.hidden=false; dl.href=u; dl.download=m.name||"chung-tu.pdf"; };
+    if(fPdf[id]) return showPdf(fPdf[id]);
+    var ps=[]; for(var i=0;i<(m.chunks||1);i++) ps.push(db.collection(FCOL).doc(partId(id,i)).get());
+    Promise.all(ps).then(function(ss){
+      var b64=ss.map(function(x){ if(!x.exists) throw new Error("Thiếu dữ liệu PDF"); return x.data().data; }).join("");
+      var bin=atob(b64), arr=new Uint8Array(bin.length); for(var k=0;k<bin.length;k++) arr[k]=bin.charCodeAt(k);
+      fPdf[id]=URL.createObjectURL(new Blob([arr],{type:"application/pdf"})); showPdf(fPdf[id]);
+    }).catch(function(e){ cap.textContent="Không tải được PDF: "+e.message; });
+    return;
+  }
+  im.hidden=false; cap.textContent=label;
   im.removeAttribute("src"); im.alt="Đang tải ảnh…"; v.hidden=false;
   var show=function(d){ im.alt=cap.textContent; im.src=d; };
   if(fFull[id]) return show(fFull[id]);
@@ -4726,38 +4766,44 @@ function drawFiles(){
   var dl=document.getElementById("ord-nos"); if(dl) dl.innerHTML=nos.map(function(n){return '<option value="'+esc(n)+'">'}).join("");
   KINDS.forEach(function(K){
     var list=files.filter(function(f){return f.kind===K[0]&&(!sel.value||f.month===sel.value)}), host=document.getElementById("ord-fl-"+K[0]), by={};
-    document.getElementById("ord-fc-"+K[0]).textContent=files.filter(function(f){return f.kind===K[0]}).length+" ảnh";
-    if(!list.length){ host.innerHTML='<div class="ord-fempty">Chưa có ảnh'+(sel.value?" trong tháng này":"")+'.</div>'; return; }
+    document.getElementById("ord-fc-"+K[0]).textContent=files.filter(function(f){return f.kind===K[0]}).length+" tệp";
+    if(!list.length){ host.innerHTML='<div class="ord-fempty">Chưa có tệp'+(sel.value?" trong tháng này":"")+'.</div>'; return; }
     list.forEach(function(f){ (by[f.month]=by[f.month]||[]).push(f); });
     host.innerHTML=Object.keys(by).sort().reverse().map(function(m,i){
-      return '<details class="ord-fmon"'+(i===0||sel.value?" open":"")+'><summary><b>Tháng '+fm(m+"-01")+'</b><span>'+by[m].length+' ảnh</span></summary><div class="ord-fgrid">'+
-        by[m].map(function(f){ return '<figure class="ord-fth"><button type="button" class="ord-fimg" data-v="'+f.id+'" title="Xem ảnh"><img src="'+f.thumb+'" alt="'+esc(K[1])+'" loading="lazy"></button>'+
-          '<figcaption><b>'+fd(f.date)+'</b>'+(f.orderNo?'<span>Đơn '+esc(f.orderNo)+'</span>':'')+(f.user?'<span>'+esc(f.user)+'</span>':'')+'</figcaption>'+
-          '<button type="button" class="ord-fdel" data-del="'+f.id+'" title="Xoá ảnh" aria-label="Xoá ảnh">&times;</button></figure>'; }).join("")+'</div></details>';
+      return '<details class="ord-fmon"'+(i===0||sel.value?" open":"")+'><summary><b>Tháng '+fm(m+"-01")+'</b><span>'+by[m].length+' tệp</span></summary><div class="ord-fgrid">'+
+        by[m].map(function(f){ var pdf=f.mime==="application/pdf"; return '<figure class="ord-fth"><button type="button" class="ord-fimg" data-v="'+f.id+'" title="'+(pdf?"Xem PDF":"Xem ảnh")+'"><img src="'+f.thumb+'" alt="'+esc(K[1])+(pdf?" (PDF)":"")+'" loading="lazy"></button>'+
+          '<figcaption><b>'+fd(f.date)+'</b>'+(pdf&&f.name?'<span class="ord-fname" title="'+esc(f.name)+'">'+esc(f.name)+'</span>':'')+(f.orderNo?'<span>Đơn '+esc(f.orderNo)+'</span>':'')+(f.user?'<span>'+esc(f.user)+'</span>':'')+'</figcaption>'+
+          '<button type="button" class="ord-fdel" data-del="'+f.id+'" title="Xoá tệp" aria-label="Xoá tệp">&times;</button></figure>'; }).join("")+'</div></details>';
     }).join("");
   });
 }
 function docsInit(){
   var host=document.getElementById("ord-docs"); if(!host) return;
   host.innerHTML='<div class="ord-docs-bar"><label for="ord-fmonth">Xem chứng từ theo tháng</label><select id="ord-fmonth"></select></div><div class="ord-docs-grid">'+
-    KINDS.map(function(K){ return '<div class="ord-doc"><div class="ord-doc-h"><h3>'+K[1]+'</h3><span id="ord-fc-'+K[0]+'">0 ảnh</span></div>'+
+    KINDS.map(function(K){ return '<div class="ord-doc"><div class="ord-doc-h"><h3>'+K[1]+'</h3><span id="ord-fc-'+K[0]+'">0 tệp</span></div>'+
       '<div class="ord-up"><div class="gfield"><label for="ord-fd-'+K[0]+'">Ngày chứng từ</label><input type="date" id="ord-fd-'+K[0]+'"></div>'+
       '<div class="gfield"><label for="ord-fo-'+K[0]+'">Số đơn (nếu có)</label><input type="text" id="ord-fo-'+K[0]+'" list="ord-nos" autocomplete="off"></div>'+
-      '<div class="gfield ord-up-f"><label for="ord-ff-'+K[0]+'">Chọn ảnh '+K[1].toLowerCase()+'</label><input type="file" id="ord-ff-'+K[0]+'" accept="image/*" multiple></div>'+
-      '<button class="mbtn alt" type="button" id="ord-fb-'+K[0]+'"><i class="i i-download" style="transform:rotate(180deg)"></i>Tải ảnh lên</button></div>'+
+      '<div class="gfield ord-up-f"><label for="ord-ff-'+K[0]+'">Chọn ảnh hoặc PDF '+K[1].toLowerCase()+'</label><input type="file" id="ord-ff-'+K[0]+'" accept="image/*,application/pdf,.pdf" multiple></div>'+
+      '<button class="mbtn alt" type="button" id="ord-fb-'+K[0]+'"><i class="i i-download" style="transform:rotate(180deg)"></i>Tải lên</button></div>'+
       '<div id="ord-fm-'+K[0]+'" role="status"></div><div class="ord-fl" id="ord-fl-'+K[0]+'"></div></div>'; }).join("")+'</div><datalist id="ord-nos"></datalist>';
   var v=document.createElement("div"); v.id="ord-viewer"; v.className="ordv"; v.hidden=true;
-  v.innerHTML='<div class="ordv-in"><button type="button" class="ordv-x" aria-label="Đóng">&times;</button><img alt=""><div class="ordv-cap"></div></div>';
+  v.innerHTML='<div class="ordv-in"><button type="button" class="ordv-x" aria-label="Đóng">&times;</button><img alt=""><iframe class="ordv-pdf" title="PDF" hidden></iframe><div class="ordv-cap"></div><a class="ordv-dl" target="_blank" rel="noopener" hidden>Mở / tải PDF</a></div>';
   document.body.appendChild(v);
-  v.addEventListener("click",function(e){ if(e.target===v||e.target.closest(".ordv-x")) v.hidden=true; });
-  document.addEventListener("keydown",function(e){ if(e.key==="Escape"&&!v.hidden) v.hidden=true; });
+  function closeV(){ v.hidden=true; var fr=v.querySelector(".ordv-pdf"); fr.removeAttribute("src"); }
+  v.addEventListener("click",function(e){ if(e.target===v||e.target.closest(".ordv-x")) closeV(); });
+  document.addEventListener("keydown",function(e){ if(e.key==="Escape"&&!v.hidden) closeV(); });
   KINDS.forEach(function(K){ document.getElementById("ord-fd-"+K[0]).value=today(); document.getElementById("ord-fb-"+K[0]).addEventListener("click",function(){ uploadFiles(K[0]); }); });
   document.getElementById("ord-fmonth").addEventListener("change",drawFiles);
   host.addEventListener("click",function(e){
     var im=e.target.closest("[data-v]"); if(im) return viewFile(im.getAttribute("data-v"));
     var dl=e.target.closest("[data-del]"); if(!dl||!db) return;
-    var id=dl.getAttribute("data-del");
-    HistEdit.remove("Xoá ảnh chứng từ này? Không thể hoàn tác.",function(){ var b=db.batch(); b.delete(db.collection(FCOL).doc(id)); b.delete(db.collection(FCOL).doc(id+"__full")); delete fFull[id]; return b.commit(); });
+    var id=dl.getAttribute("data-del"), f=files.filter(function(x){return x.id===id})[0], n=(f&&f.chunks)||1;
+    HistEdit.remove("Xoá tệp chứng từ này? Không thể hoàn tác.",function(){
+      var b=db.batch(); b.delete(db.collection(FCOL).doc(id));
+      for(var i=0;i<n;i++) b.delete(db.collection(FCOL).doc(partId(id,i)));
+      delete fFull[id]; if(fPdf[id]){ try{URL.revokeObjectURL(fPdf[id]);}catch(e){} delete fPdf[id]; }
+      return b.commit();
+    });
   });
   drawFiles();
   if(!db) return;
@@ -4836,6 +4882,36 @@ function drawTable(){
     '<td data-label="Người thực hiện" class="ord-who">'+dash(r["Người Thực Hiện"])+(note?'<span class="ord-sub">'+esc(note)+'</span>':'')+'</td>'+
     '<td class="he-act">'+(r[S]==="Đã đặt"?'<button class="icon-btn ord-recv" data-he="recv" data-id="'+esc(r.id)+'" title="Xác nhận đã nhận hàng" aria-label="Xác nhận đã nhận hàng"><i class="i i-check"></i></button>':"")+HistEdit.btns(r.id)+'</td></tr>';
   }).join("");
+  buildPrint(rows);
+}
+/* ===== Mẫu in đặt khí: Ngày đặt · Số lượng · Nhà cung cấp · Người đặt (không tính đơn đã hủy) ===== */
+function buildPrint(rows){
+  var el=$("print"); if(!el) return;
+  var l=rows.filter(ok);
+  if(!l.length){ el.innerHTML='<div class="ord-pe">Không có đơn đặt hàng.</div>'; return; }
+  el.innerHTML='<table><thead><tr><th rowspan="2">Ngày đặt</th><th colspan="'+IT.length+'">Số lượng (bình)</th><th rowspan="2">Nhà cung cấp</th><th rowspan="2">Người đặt</th></tr><tr>'+
+    IT.map(function(x){return '<th>'+esc(x[0])+'</th>'}).join("")+'</tr></thead><tbody>'+
+    l.map(function(r){ return '<tr><td class="c">'+esc(fd(r[D]))+'</td>'+IT.map(function(x){var v=q(r,x[0]);return '<td class="n">'+(v||"–")+'</td>'}).join("")+
+      '<td>'+dash(r["Nhà Cung Cấp"])+'</td><td>'+dash(r["Người Thực Hiện"])+'</td></tr>'; }).join("")+
+    '</tbody><tfoot><tr><td class="c">Tổng ('+l.length+' đơn)</td>'+IT.map(function(x){return '<td class="n">'+sum(l,x[0])+'</td>'}).join("")+'<td></td><td></td></tr></tfoot></table>';
+}
+var SUP_OLD="Vietnam Industrial Gas ISC";
+function fixSupplier(){
+  if(!db) return msg("export-msg","err","Chưa kết nối Firebase.");
+  var list=data.filter(function(r){return String(r["Nhà Cung Cấp"]||"").trim()!==SUP_OLD});
+  if(!list.length) return msg("export-msg","ok","Tất cả đơn đã có nhà cung cấp "+SUP_OLD+".");
+  AppDialog.confirm('Đặt nhà cung cấp "'+SUP_OLD+'" cho '+list.length+' đơn đã nhập trước đó? Nhà cung cấp hiện có của các đơn này sẽ bị thay thế.',{title:"Cập nhật nhà cung cấp",okText:"Cập nhật"}).then(function(yes){
+    if(!yes) return;
+    var parts=[]; for(var i=0;i<list.length;i+=400) parts.push(list.slice(i,i+400));
+    var btn=$("fixsup"); btn.disabled=true; msg("export-msg","info","Đang cập nhật "+list.length+" đơn...");
+    parts.reduce(function(p,grp){
+      return p.then(function(){ var b=db.batch(); grp.forEach(function(r){ b.update(db.collection(COL).doc(r.id),{"Nhà Cung Cấp":SUP_OLD}); }); return b.commit(); });
+    },Promise.resolve()).then(function(){
+      msg("export-msg","ok","Đã cập nhật nhà cung cấp "+SUP_OLD+" cho "+list.length+" đơn.");
+    }).catch(function(e){
+      msg("export-msg","err","Chưa cập nhật được. "+e.message+(e.code==="permission-denied"?' — cần cho phép ghi collection "order_requests" trong Rules của Firestore.':""));
+    }).then(function(){ btn.disabled=false; });
+  });
 }
 function statRows(y,src){
   var out=[]; for(var m=1;m<=12;m++){
@@ -4898,11 +4974,8 @@ function exportExcel(){
   $("year").addEventListener("change",drawStat);
   $("xm").addEventListener("change",xmode);
   $("export-btn").addEventListener("click",exportExcel);
-  $("print-btn").addEventListener("click",function(){
-    var h=allH,t=allS; allH=allS=true; drawTable(); drawStat();
-    window.print();
-    allH=h; allS=t; drawTable(); drawStat();
-  });
+  $("print-btn").addEventListener("click",function(){ window.print(); });
+  $("fixsup").addEventListener("click",fixSupplier);
   $("history-body").addEventListener("click",function(e){
     var b=e.target.closest(".ord-morebtn"); if(!b) return;
     if(b.getAttribute("data-k")==="h"){ allH=!allH; drawTable(); } else { allS=!allS; drawStat(); }
@@ -6536,6 +6609,28 @@ window.addEventListener("beforeprint",function(){
 .ord-recv{color:var(--ok)}
 .ord-sync{font-size:12.5px;color:var(--text-dim);margin:2px 0 12px;padding:8px 10px;border-radius:9px;background:var(--accent-soft)}
 .ord-sync-gas{display:block;margin:0 0 10px}
+.ordv-in [hidden]{display:none!important}
+.ordv-pdf{width:min(96vw,1000px);height:78vh;border:0;border-radius:8px;background:#fff}
+.ordv-dl{color:#fff;font-weight:700;font-size:13.5px;text-decoration:underline}
+.ord-fth figcaption .ord-fname{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* mẫu in đặt khí: chỉ gồm ngày đặt, số lượng, nhà cung cấp, người đặt */
+.ord-print{display:none}
+.ord-print .ord-pe{padding:10px 0;text-align:center;color:#5a638f}
+@media print{
+  #ordApp .ord-print{display:block!important;margin:6px 0 4px}
+  #ordApp .ord-print table{display:table!important;width:100%!important;table-layout:auto!important}
+  #ordApp .ord-print thead{display:table-header-group!important}
+  #ordApp .ord-print tbody{display:table-row-group!important}
+  #ordApp .ord-print tfoot{display:table-footer-group!important}
+  #ordApp .ord-print tr{display:table-row!important;padding:0!important}
+  #ordApp .ord-print th,#ordApp .ord-print td{display:table-cell!important;width:auto!important;padding:6px 8px!important;vertical-align:middle}
+  #ordApp .ord-print td::before{content:none!important}
+  #ordApp .ord-print th{text-align:center!important}
+  #ordApp .ord-print td.c{text-align:center!important}
+  #ordApp .ord-print td.n{text-align:right!important}
+  #ordApp .ord-print tfoot td{font-weight:700;background:#eef1ff!important}
+  #ordApp .tools,#ordApp #ord-export-msg,#ordApp #ord-result-line,#ordApp .ord-hist,#ordApp .ord-tot,#ordApp h3.ord-h,#ordApp .ord-sg,#ordApp .ord-more,#ordApp #ord-docs-panel{display:none!important}
+}
 @media(max-width:860px){.ord-docs-grid{grid-template-columns:1fr}}
 body:not(.dk) .dkonly{display:none!important}
 @media screen and (min-width:1100px){
